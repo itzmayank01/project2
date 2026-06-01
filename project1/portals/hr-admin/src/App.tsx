@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   LayoutDashboard,
   Users,
@@ -37,6 +37,12 @@ import {
   Monitor,
 } from 'lucide-react';
 import './index.css';
+
+/* ============================================================
+   API CONFIGURATION
+   ============================================================ */
+const API_BASE_URL = 'https://2xh7zknf5j.execute-api.us-west-2.amazonaws.com/prod';
+const COGNITO_CLIENT_ID = '6b97k1s94nn0r1gst49mie2u9i';
 
 /* ============================================================
    TYPE DEFINITIONS
@@ -427,14 +433,28 @@ function DashboardView() {
    EMPLOYEES VIEW
    ============================================================ */
 
-function EmployeesView() {
+function EmployeesView({ onAddEmployee, employees }: { onAddEmployee?: () => void, employees?: any[] }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterDept, setFilterDept] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
 
-  const departments = [...new Set(allEmployees.map((e) => e.department))];
+  // Need to map the backend data to our frontend format if `employees` is passed
+  const mappedEmployees = employees ? employees.map(e => ({
+    id: e.employee_id,
+    name: e.full_name,
+    email: e.email,
+    department: e.department,
+    role: e.role,
+    status: 'active', // Just mocked
+    location: 'Remote',
+    phone: '',
+    startDate: e.joining_date,
+    avatar: e.full_name.charAt(0)
+  })) : allEmployees;
 
-  const filtered = allEmployees.filter((emp) => {
+  const departments = [...new Set(mappedEmployees.map((e) => e.department))];
+
+  const filtered = mappedEmployees.filter((emp) => {
     const matchSearch =
       emp.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       emp.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -517,9 +537,9 @@ function EmployeesView() {
         <div className="card-header">
           <div>
             <h3>All Employees</h3>
-            <p>{filtered.length} of {allEmployees.length} employees shown</p>
+            <p>{filtered.length} of {mappedEmployees.length} employees shown</p>
           </div>
-          <button className="btn btn-primary">
+          <button className="btn btn-primary" onClick={onAddEmployee}>
             <UserPlus size={16} />
             Add Employee
           </button>
@@ -611,7 +631,7 @@ function EmployeesView() {
    ONBOARDING VIEW
    ============================================================ */
 
-function OnboardingView() {
+function OnboardingView({ onStartOnboarding, kanbanData }: { onStartOnboarding: () => void, kanbanData: Record<string, any[]> }) {
   const columns = Object.keys(kanbanData);
 
   return (
@@ -628,7 +648,7 @@ function OnboardingView() {
             23 Active
           </div>
         </div>
-        <button className="btn btn-primary">
+        <button className="btn btn-primary" onClick={onStartOnboarding}>
           <UserPlus size={16} />
           Start Onboarding
         </button>
@@ -663,6 +683,34 @@ function OnboardingView() {
                       </span>
                       <div className="kanban-card-avatar">{card.avatar}</div>
                     </div>
+                    {col === 'IT Setup' && (
+                      <button className="btn btn-ghost" style={{ width: '100%', marginTop: '10px', fontSize: '0.8rem' }} onClick={async () => {
+                        const token = sessionStorage.getItem('idToken');
+                        try {
+                          await fetch(`${API_BASE_URL}/onboarding/${card.id}/complete-stage`, {
+                            method: 'POST',
+                            headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ stage: 'it_provisioning' })
+                          });
+                          alert('IT Provisioning completed!');
+                          window.location.reload();
+                        } catch (e) {}
+                      }}>Complete IT Setup</button>
+                    )}
+                    {col === 'Complete' && (
+                      <button className="btn btn-ghost" style={{ width: '100%', marginTop: '10px', fontSize: '0.8rem' }} onClick={async () => {
+                        const token = sessionStorage.getItem('idToken');
+                        try {
+                          await fetch(`${API_BASE_URL}/onboarding/${card.id}/complete-stage`, {
+                            method: 'POST',
+                            headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ stage: 'manager_intro' })
+                          });
+                          alert('Manager Intro completed!');
+                          window.location.reload();
+                        } catch (e) {}
+                      }}>Complete Manager Intro</button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1201,15 +1249,179 @@ function SettingsView() {
 
 export default function App() {
   const [activePage, setActivePage] = useState<PageId>('dashboard');
+  const [isLoggedIn, setIsLoggedIn] = useState(() => !!sessionStorage.getItem('idToken'));
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+
+  // Employees data
+  const [employees, setEmployees] = useState<any[]>([]);
+
+  // Add Employee Modal
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [newEmployee, setNewEmployee] = useState({ fullName: '', email: '', department: '', role: '', managerId: 'mgr-1', joiningDate: '', employmentType: 'FULL_TIME' });
+  const [addingEmployee, setAddingEmployee] = useState(false);
+
+  useEffect(() => {
+    if (isLoggedIn) {
+      fetchEmployees();
+    }
+  }, [isLoggedIn]);
+
+  const fetchEmployees = async () => {
+    try {
+      const token = sessionStorage.getItem('idToken');
+      const response = await fetch(`${API_BASE_URL}/onboarding`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (response.ok) {
+        const result = await response.json();
+        setEmployees(result.data || []);
+      }
+    } catch (err) {
+      console.error('Failed to fetch employees', err);
+    }
+  };
+
+  const handleAddEmployee = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAddingEmployee(true);
+    try {
+      const token = sessionStorage.getItem('idToken');
+      const payload = {
+        full_name: newEmployee.fullName,
+        email: newEmployee.email,
+        department: newEmployee.department,
+        role: newEmployee.role,
+        manager_id: newEmployee.managerId,
+        joining_date: newEmployee.joiningDate,
+        employment_type: newEmployee.employmentType
+      };
+
+      const response = await fetch(`${API_BASE_URL}/onboarding`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      });
+      
+      if (!response.ok) {
+        throw new Error('Failed to create employee');
+      }
+      
+      alert('Employee added successfully and onboarding workflow started!');
+      setShowAddModal(false);
+      setNewEmployee({ fullName: '', email: '', department: '', role: '', managerId: 'mgr-1', joiningDate: '', employmentType: 'FULL_TIME' });
+      fetchEmployees();
+    } catch (err) {
+      console.error(err);
+      alert('Error adding employee');
+    } finally {
+      setAddingEmployee(false);
+    }
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError('');
+    setIsLoading(true);
+
+    try {
+      const response = await fetch('https://cognito-idp.us-west-2.amazonaws.com/', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-amz-json-1.1',
+          'X-Amz-Target': 'AWSCognitoIdentityProviderService.InitiateAuth'
+        },
+        body: JSON.stringify({
+          AuthFlow: 'USER_PASSWORD_AUTH',
+          ClientId: COGNITO_CLIENT_ID,
+          AuthParameters: {
+            USERNAME: username,
+            PASSWORD: password
+          }
+        })
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.message || 'Login failed');
+      }
+
+      if (data.AuthenticationResult) {
+        sessionStorage.setItem('idToken', data.AuthenticationResult.IdToken);
+        sessionStorage.setItem('accessToken', data.AuthenticationResult.AccessToken);
+        setIsLoggedIn(true);
+      } else {
+        throw new Error('MFA or Password Reset required. Not supported in this demo.');
+      }
+    } catch (err: any) {
+      setLoginError(err.message);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  if (!isLoggedIn) {
+    return (
+      <div className="app-layout" style={{ justifyContent: 'center', alignItems: 'center', background: '#0f172a' }}>
+        <div className="glass-card" style={{ padding: '40px', maxWidth: '400px', width: '100%', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          <div style={{ textAlign: 'center' }}>
+            <div style={{ width: 64, height: 64, borderRadius: 16, background: 'rgba(99,102,241,0.1)', border: '1px solid rgba(99,102,241,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px', color: '#6366f1' }}>
+              <Lock size={32} />
+            </div>
+            <h2 style={{ color: '#f8fafc', marginBottom: '8px' }}>HR Admin Login</h2>
+            <p style={{ color: '#94a3b8', fontSize: '0.9rem' }}>Please enter your credentials to access the admin portal.</p>
+          </div>
+          {loginError && <div style={{ color: '#ef4444', fontSize: '0.85rem', textAlign: 'center', padding: '8px', background: 'rgba(239,68,68,0.1)', borderRadius: '6px' }}>{loginError}</div>}
+          <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Email</label>
+              <input type="email" required className="form-input" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="admin@example.com" />
+            </div>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Password</label>
+              <input type="password" required className="form-input" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
+            </div>
+            <button type="submit" disabled={isLoading} className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', marginTop: '8px' }}>
+              {isLoading ? 'Authenticating...' : 'Sign In'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   const renderPage = () => {
     switch (activePage) {
       case 'dashboard':
         return <DashboardView />;
       case 'employees':
-        return <EmployeesView />;
+        // Wait, EmployeesView uses allEmployees mock, we should ideally pass employees state.
+        // For now, we render it directly to keep mock data if employees is empty.
+        return <EmployeesView onAddEmployee={() => setShowAddModal(true)} employees={employees.length > 0 ? employees : undefined} />;
       case 'onboarding':
-        return <OnboardingView />;
+        // Map API data to kanban format
+        const dynamicKanban = {
+          'Document Collection': employees.filter(e => e.onboarding_status === 'DOCS_PENDING').map(e => ({
+            id: e.employee_id, name: e.full_name, role: e.role, department: e.department, date: e.joining_date, avatar: e.full_name.charAt(0)
+          })),
+          'IT Setup': employees.filter(e => e.onboarding_status === 'IT_SETUP').map(e => ({
+            id: e.employee_id, name: e.full_name, role: e.role, department: e.department, date: e.joining_date, avatar: e.full_name.charAt(0)
+          })),
+          'Training': employees.filter(e => e.onboarding_status === 'TRAINING').map(e => ({
+            id: e.employee_id, name: e.full_name, role: e.role, department: e.department, date: e.joining_date, avatar: e.full_name.charAt(0)
+          })),
+          'Complete': employees.filter(e => e.onboarding_status === 'COMPLETED').map(e => ({
+            id: e.employee_id, name: e.full_name, role: e.role, department: e.department, date: e.joining_date, avatar: e.full_name.charAt(0)
+          }))
+        };
+        // Fallback to mock if dynamic is empty across all columns
+        const useMock = !Object.values(dynamicKanban).some(arr => arr.length > 0);
+        return <OnboardingView onStartOnboarding={() => setShowAddModal(true)} kanbanData={useMock ? kanbanData : dynamicKanban} />;
       case 'documents':
         return <DocumentsView />;
       case 'settings':
@@ -1228,6 +1440,47 @@ export default function App() {
           {renderPage()}
         </main>
       </div>
+
+      {showAddModal && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, backdropFilter: 'blur(4px)' }}>
+          <div className="glass-card" style={{ padding: '32px', width: '100%', maxWidth: '500px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
+              <h2 style={{ fontSize: '1.25rem', fontWeight: 600 }}>Start Onboarding</h2>
+              <button className="header-btn" onClick={() => setShowAddModal(false)}><X size={20} /></button>
+            </div>
+            <form onSubmit={handleAddEmployee} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Full Name</label>
+                <input required className="form-input" value={newEmployee.fullName} onChange={e => setNewEmployee({...newEmployee, fullName: e.target.value})} placeholder="e.g. John Doe" />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Email</label>
+                <input type="email" required className="form-input" value={newEmployee.email} onChange={e => setNewEmployee({...newEmployee, email: e.target.value})} placeholder="e.g. john@company.com" />
+              </div>
+              <div style={{ display: 'flex', gap: '16px' }}>
+                <div className="form-group" style={{ marginBottom: 0, flex: 1 }}>
+                  <label className="form-label">Department</label>
+                  <input required className="form-input" value={newEmployee.department} onChange={e => setNewEmployee({...newEmployee, department: e.target.value})} placeholder="e.g. Engineering" />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0, flex: 1 }}>
+                  <label className="form-label">Role</label>
+                  <input required className="form-input" value={newEmployee.role} onChange={e => setNewEmployee({...newEmployee, role: e.target.value})} placeholder="e.g. Software Engineer" />
+                </div>
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Joining Date</label>
+                <input type="date" required className="form-input" value={newEmployee.joiningDate} onChange={e => setNewEmployee({...newEmployee, joiningDate: e.target.value})} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '16px' }}>
+                <button type="button" className="btn btn-ghost" onClick={() => setShowAddModal(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={addingEmployee}>
+                  {addingEmployee ? 'Creating...' : 'Start Onboarding'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

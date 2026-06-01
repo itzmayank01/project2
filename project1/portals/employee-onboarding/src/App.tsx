@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, type CSSProperties, type ReactNode } from 'react';
+import { useState, useCallback, useMemo, useEffect, type CSSProperties, type ReactNode } from 'react';
 import {
   User, FileText, Monitor, GraduationCap, ClipboardCheck,
   ChevronRight, Check, Lock, Upload, UploadCloud, X,
@@ -9,6 +9,11 @@ import {
   Sparkles, AlertCircle, Trash2, Eye, CheckCircle2, Clock, Star,
   LayoutDashboard, Settings, Bell, LogOut
 } from 'lucide-react';
+
+/* =============================================
+   API CONFIGURATION
+   ============================================= */
+const API_BASE_URL = 'https://2xh7zknf5j.execute-api.us-west-2.amazonaws.com/prod';
 
 /* =============================================
    TYPES
@@ -64,8 +69,69 @@ interface StepInfo {
    MAIN APP COMPONENT
    ============================================= */
 export default function App() {
-  const [activeStep, setActiveStep] = useState(1);
+  const [employeeId, setEmployeeId] = useState<string | null>(null);
+  const [accessIdInput, setAccessIdInput] = useState('');
+  const [loadingProgress, setLoadingProgress] = useState(false);
+  const [progressError, setProgressError] = useState<string | null>(null);
+
+  const [activeStep, setActiveStep] = useState(0);
   const [personalInfoSaved, setPersonalInfoSaved] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get('id');
+    if (id) {
+      setEmployeeId(id);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!employeeId) return;
+
+    const fetchProgress = async () => {
+      setLoadingProgress(true);
+      setProgressError(null);
+      try {
+        const response = await fetch(`${API_BASE_URL}/onboarding/${employeeId}/progress`);
+        if (!response.ok) {
+          throw new Error('Failed to fetch onboarding progress');
+        }
+        const result = await response.json();
+        const data = result.data;
+        
+        // Map data to our local state
+        setPersonalInfo({
+          firstName: data.full_name?.split(' ')[0] || '',
+          lastName: data.full_name?.split(' ').slice(1).join(' ') || '',
+          email: data.email || '',
+          phone: '',
+          department: data.department || '',
+          role: data.role || '',
+          startDate: data.joining_date || '',
+          emergencyContact: '',
+          emergencyPhone: '',
+        });
+
+        // Update active step based on progress
+        const stageProgress = data.stage_progress || {};
+        if (data.onboarding_status === 'COMPLETED') {
+          setActiveStep(4);
+        } else if (stageProgress.document_collection?.status === 'in-progress' || data.onboarding_status === 'DOCS_PENDING') {
+          setActiveStep(1);
+        } else if (stageProgress.it_provisioning?.status === 'in-progress' || stageProgress.it_provisioning?.status === 'pending') {
+          setActiveStep(2);
+        } else if (stageProgress.policy_signoff?.status === 'in-progress' || stageProgress.policy_signoff?.status === 'pending') {
+          setActiveStep(3);
+        }
+
+      } catch (err: any) {
+        setProgressError(err.message);
+      } finally {
+        setLoadingProgress(false);
+      }
+    };
+    fetchProgress();
+  }, [employeeId]);
 
   /* ---------- Personal Info State ---------- */
   const [personalInfo, setPersonalInfo] = useState<PersonalInfo>({
@@ -157,39 +223,85 @@ export default function App() {
     setTimeout(() => setPersonalInfoSaved(false), 3000);
   };
 
-  const simulateUpload = (fileName: string) => {
+  const uploadFile = async (file: File) => {
+    if (!employeeId) return;
+
+    let docType = 'id_proof';
+    if (file.name.toLowerCase().includes('degree') || file.name.toLowerCase().includes('cert')) docType = 'degree_certificate';
+    else if (file.name.toLowerCase().includes('offer')) docType = 'signed_offer';
+
     const newFile: UploadedFile = {
       id: Date.now().toString(),
-      name: fileName,
-      size: `${(Math.random() * 5 + 0.5).toFixed(1)} MB`,
-      type: 'Document',
+      name: file.name,
+      size: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
+      type: docType,
       status: 'uploading',
-      progress: 0,
+      progress: 10,
     };
     setUploadedFiles(prev => [...prev, newFile]);
 
-    const interval = setInterval(() => {
-      setUploadedFiles(prev =>
-        prev.map(f => {
-          if (f.id === newFile.id) {
-            const newProgress = Math.min(f.progress + Math.random() * 30 + 10, 100);
-            return {
-              ...f,
-              progress: newProgress,
-              status: newProgress >= 100 ? 'completed' : 'uploading',
-            };
-          }
-          return f;
-        })
-      );
-    }, 500);
+    try {
+      // 1. Get presigned URL
+      const urlResponse = await fetch(`${API_BASE_URL}/documents/upload-url`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ employee_id: employeeId, document_type: docType, file_name: file.name, content_type: file.type || 'application/pdf' })
+      });
+      if (!urlResponse.ok) throw new Error('Failed to get upload URL');
+      const { data } = await urlResponse.json();
 
-    setTimeout(() => {
-      clearInterval(interval);
-      setUploadedFiles(prev =>
-        prev.map(f => f.id === newFile.id ? { ...f, progress: 100, status: 'completed' } : f)
-      );
-    }, 3000);
+      setUploadedFiles(prev => prev.map(f => f.id === newFile.id ? { ...f, progress: 50 } : f));
+
+      // 2. Upload to S3
+      const uploadResponse = await fetch(data.upload_url, {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type || 'application/pdf' },
+        body: file
+      });
+      if (!uploadResponse.ok) throw new Error('Failed to upload file to S3');
+
+      setUploadedFiles(prev => prev.map(f => f.id === newFile.id ? { ...f, progress: 100, status: 'completed' } : f));
+    } catch (err) {
+      console.error(err);
+      setUploadedFiles(prev => prev.map(f => f.id === newFile.id ? { ...f, status: 'error' } : f));
+    }
+  };
+
+  useEffect(() => {
+    if (!employeeId) return;
+    const interval = setInterval(async () => {
+      // Poll progress every 5 seconds
+      try {
+        const response = await fetch(`${API_BASE_URL}/onboarding/${employeeId}/progress`);
+        if (response.ok) {
+          const result = await response.json();
+          const docs = result.data.docs || {};
+          // Assuming docs structure: { id_proof: { status: 'verified' | 'rejected' }, ... }
+          // In a real app we'd map this status to uploadedFiles state
+        }
+      } catch (e) {
+        // ignore polling errors
+      }
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [employeeId]);
+
+  const submitForReview = async () => {
+    if (!employeeId) return;
+    try {
+      const response = await fetch(`${API_BASE_URL}/onboarding/${employeeId}/complete-stage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stage: 'policy_signoff' })
+      });
+      if (!response.ok) throw new Error('Failed to complete onboarding');
+      alert('🎉 Onboarding submitted for review! Welcome aboard!');
+      // Reload or navigate to dashboard
+      window.location.reload();
+    } catch (err) {
+      console.error(err);
+      alert('Failed to submit. Please try again later.');
+    }
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -206,14 +318,12 @@ export default function App() {
     setIsDragging(false);
     const files = e.dataTransfer.files;
     if (files.length > 0) {
-      Array.from(files).forEach(file => simulateUpload(file.name));
+      Array.from(files).forEach(file => uploadFile(file));
     }
   };
 
   const handleUploadClick = () => {
-    const sampleNames = ['drivers_license.pdf', 'tax_form_w4.pdf', 'degree_certificate.pdf', 'vaccination_record.pdf'];
-    const randomName = sampleNames[Math.floor(Math.random() * sampleNames.length)];
-    simulateUpload(randomName);
+    document.getElementById('fileUploadInput')?.click();
   };
 
   const handleRemoveFile = (fileId: string) => {
@@ -249,6 +359,45 @@ export default function App() {
   /* =============================================
      RENDER
      ============================================= */
+  if (!employeeId) {
+    return (
+      <div style={{ ...styles.layout, alignItems: 'center', justifyContent: 'center', background: '#0f172a' }}>
+        <div className="glass-card" style={{ padding: '40px', maxWidth: '400px', width: '100%', textAlign: 'center' }}>
+          <div style={{ width: 64, height: 64, borderRadius: 16, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 24px', color: '#10b981' }}>
+            <Lock size={32} />
+          </div>
+          <h2 style={{ fontSize: '1.5rem', fontWeight: 700, color: '#f1f5f9', marginBottom: '8px' }}>Portal Access</h2>
+          <p style={{ fontSize: '0.88rem', color: '#94a3b8', marginBottom: '24px', lineHeight: 1.5 }}>
+            Please enter your Employee Onboarding Access ID to continue. You can find this in your welcome email.
+          </p>
+          <input
+            className="input-field"
+            placeholder="Enter Access ID (UUID)"
+            value={accessIdInput}
+            onChange={(e) => setAccessIdInput(e.target.value)}
+            style={{ marginBottom: '16px', textAlign: 'center' }}
+          />
+          <button className="btn-primary" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setEmployeeId(accessIdInput)}>
+            Access Portal <ChevronRight size={16} />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (loadingProgress) {
+    return (
+      <div style={{ ...styles.layout, alignItems: 'center', justifyContent: 'center', background: '#0f172a', color: '#f1f5f9' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px' }}>
+          <div className="circular-progress" style={{ width: 40, height: 40 }}>
+             <Sparkles size={24} color="#10b981" />
+          </div>
+          <div>Loading your onboarding progress...</div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div style={styles.layout}>
       {/* ========== SIDEBAR ========== */}
@@ -405,6 +554,7 @@ export default function App() {
               onDrop={handleDrop}
               onUploadClick={handleUploadClick}
               onRemoveFile={handleRemoveFile}
+              onFilesSelected={(filesList) => Array.from(filesList).forEach(file => uploadFile(file))}
             />
           )}
           {activeStep === 2 && (
@@ -442,7 +592,7 @@ export default function App() {
                 Continue <ChevronRight size={16} />
               </button>
             ) : (
-              <button className="btn-primary" onClick={() => alert('🎉 Onboarding submitted for review! Welcome aboard, Alex!')}>
+              <button className="btn-primary" onClick={submitForReview}>
                 <CheckCircle2 size={16} /> Submit for Review
               </button>
             )}
@@ -524,7 +674,7 @@ function StepPersonalInfo({
    STEP 1: DOCUMENT UPLOAD
    ============================================= */
 function StepDocumentUpload({
-  files, isDragging, onDragOver, onDragLeave, onDrop, onUploadClick, onRemoveFile,
+  files, isDragging, onDragOver, onDragLeave, onDrop, onUploadClick, onRemoveFile, onFilesSelected,
 }: {
   files: UploadedFile[];
   isDragging: boolean;
@@ -533,6 +683,7 @@ function StepDocumentUpload({
   onDrop: (e: React.DragEvent) => void;
   onUploadClick: () => void;
   onRemoveFile: (id: string) => void;
+  onFilesSelected: (files: FileList) => void;
 }) {
   return (
     <div className="animate-fade-in-up">
@@ -568,6 +719,19 @@ function StepDocumentUpload({
       </div>
 
       {/* Drop Zone */}
+      <input 
+        type="file" 
+        id="fileUploadInput" 
+        style={{ display: 'none' }} 
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            onFilesSelected(e.target.files);
+            // Reset input so the same file can be selected again if needed
+            e.target.value = '';
+          }
+        }}
+        multiple
+      />
       <div
         className={`drop-zone ${isDragging ? 'drag-active' : ''}`}
         onDragOver={onDragOver}

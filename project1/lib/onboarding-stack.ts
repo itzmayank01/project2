@@ -325,18 +325,17 @@ export class OnboardingStack extends cdk.Stack {
 
     // 9. CLOUDFRONT & S3 BUCKETS FOR FRONTEND PORTALS
     const hirePortalBucket = new s3.Bucket(this, "HirePortalBucket", {
-      websiteIndexDocument: "index.html",
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
     const adminDashboardBucket = new s3.Bucket(this, "AdminDashboardBucket", {
-      websiteIndexDocument: "index.html",
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
     const hireDistribution = new cloudfront.Distribution(this, "HireDistribution", {
+      defaultRootObject: "index.html",
       defaultBehavior: {
         origin: new origins.S3Origin(hirePortalBucket),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
@@ -344,6 +343,7 @@ export class OnboardingStack extends cdk.Stack {
     });
 
     const adminDistribution = new cloudfront.Distribution(this, "AdminDistribution", {
+      defaultRootObject: "index.html",
       defaultBehavior: {
         origin: new origins.S3Origin(adminDashboardBucket),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,

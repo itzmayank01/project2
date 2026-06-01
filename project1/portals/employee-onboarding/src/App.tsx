@@ -1,7 +1,7 @@
 import { useState, useCallback, useMemo, type CSSProperties, type ReactNode } from 'react';
 import {
   User, FileText, Monitor, GraduationCap, ClipboardCheck,
-  ChevronRight, Check, Lock, Upload, CloudUpload, X,
+  ChevronRight, Check, Lock, Upload, UploadCloud, X,
   Phone, Mail, Building2, Briefcase, CalendarDays, Heart,
   Laptop, MonitorSmartphone, Keyboard, Mouse, Headphones,
   BookOpen, Shield, Wrench, Users, ExternalLink,
@@ -582,7 +582,7 @@ function StepDocumentUpload({
             background: 'rgba(16,185,129,0.1)', border: '2px solid rgba(16,185,129,0.2)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
           }}>
-            <CloudUpload size={28} color="#10b981" />
+            <UploadCloud size={28} color="#10b981" />
           </div>
         </div>
         <div style={{ fontSize: '1rem', fontWeight: 600, color: '#f1f5f9', marginBottom: '6px' }}>

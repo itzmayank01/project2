@@ -1,0 +1,5 @@
+{
+  "buildCommand": "cd project1/portals/employee-onboarding && npm install && npm run build",
+  "outputDirectory": "project1/portals/employee-onboarding/dist",
+  "installCommand": "echo 'skip'"
+}
